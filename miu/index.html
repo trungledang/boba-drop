@@ -345,14 +345,35 @@ let drops,found,vi=new URLSearchParams(location.search).get('lang')==='vi';
 let music,loader,active=false,failed=false,phase=0;
 const tx=(en,vn)=>vi?vn:en;
 const sent=new Set();
+const entry=new URLSearchParams(location.search).get('from');
+const source=entry==='cart'||entry==='card'?entry:'direct';
 function count(app,ev='start'){
   if(location.hostname!=='trungledang.github.io'||navigator.doNotTrack==='1'||navigator.globalPrivacyControl||sent.has(app+ev))return;
   sent.add(app+ev);
-  fetch('https://indie-craft-studio-api.cf-studio-api.workers.dev/e',{
-    method:'POST',credentials:'omit',keepalive:true,headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({app,ev,ref:'direct'})
-  }).catch(()=>{});
+  enqueue({app:source==='direct'?app:app+'-'+source,ev,ref:source});
 }
+  // The legacy counter uses one daily KV key. Space writes from this tab.
+  const pending=[];
+  let timer;
+  function sendNext(){
+    if(!pending.length){timer=null;return}
+    fetch('https://indie-craft-studio-api.cf-studio-api.workers.dev/e',{
+      method:'POST',credentials:'omit',referrerPolicy:'no-referrer',keepalive:true,
+      headers:{'Content-Type':'application/json'},body:JSON.stringify(pending.shift())
+    }).catch(()=>{});
+    timer=setTimeout(sendNext,1150);
+  }
+  function enqueue(payload){
+    // Navigation may destroy the page before a timer runs.
+    if(payload.app.startsWith('boba-miu-full')){
+      clearTimeout(timer);
+      pending.unshift(payload);
+      sendNext();
+      return;
+    }
+    pending.push(payload);
+    if(!timer)sendNext();
+  }
 function copy(){
   document.documentElement.lang=vi?'vi':'en';
   $('title').textContent=found?tx('Miu! Keep playing.','Miu đây rồi! Chơi tiếp nhé.'):
@@ -372,7 +393,7 @@ function copy(){
     tx('Optional soundtrack · 1.3 MB','Nhạc tuỳ chọn · 1,3 MB');
   $('over').hidden=!gameOver;
   $('over').textContent=tx('Cup full! Restart or try the full game.','Tràn cốc rồi! Thử lại hoặc chơi ván đầy đủ.');
-  $('info').textContent=tx('Practice only · No scores submitted. We count page loads, first drops, music starts and full-game clicks without cookies.','Chơi thử, không gửi điểm. Đếm lượt mở trang, lần thả đầu, bật nhạc và chọn ván đầy đủ. Không dùng cookie.');
+  $('info').textContent=tx('Practice only · No scores submitted. We count entries, drops (first and fifth), Miu merges, music starts and full-game clicks without cookies.','Chơi thử, không gửi điểm. Đếm lượt vào theo liên kết, lần thả 1 và 5, ghép Miu, bật nhạc và chọn ván đầy đủ. Không dùng cookie.');
   canvas.setAttribute('aria-label',tx('Move with arrow keys, drop with space.','Di chuyển bằng phím mũi tên, thả bằng phím cách.'));
 }
 function reset(){
@@ -383,8 +404,11 @@ function reset(){
   }
   copy();
 }
-function onDrop(){if(++drops===1){count('boba-miu');copy()}}
-function onMerge(tier){if(tier===9&&!found){found=true;copy()}}
+function onDrop(){
+  if(++drops===1){count('boba-miu');copy()}
+  if(drops===5)count('boba-miu-five');
+}
+function onMerge(tier){if(tier===9&&!found){found=true;count('boba-miu-found');copy()}}
 function triggerGameOver(){gameOver=true;copy()}
 function syncMusic(now){
   if(!music)return;
