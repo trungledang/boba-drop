@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Meet Miu in one drop · Boba Drop!</title>
+<meta name="description" content="Drop the blue ice on its twin. Meet the calico latte and see what happens next. A free practice cup from Indie Craft Studio.">
+<meta property="og:image" content="https://trungledang.github.io/boba-drop/og-cover.png">
+<style>
+@font-face{font-family:Lora;src:url(../fonts/Lora.ttf)}
+@font-face{font-family:BeVietnam;src:url(../fonts/BeVietnamPro-Medium.ttf)}
+*{box-sizing:border-box}
+body{min-height:100svh;background:radial-gradient(ellipse at top,#452b28,#1d1416 80%);color:#fff2d8;text-align:center;margin:0;font:14px BeVietnam,Arial,sans-serif}
+main{width:min(96vw,460px);margin:auto;padding:14px 8px}
+header,nav{display:flex;align-items:center;gap:7px}
+header{justify-content:space-between}
+header b{margin-right:auto;font:700 21px Lora,Georgia}
+em{color:#ffc264}
+h1{font:700 clamp(24px,6vw,32px) Lora,Georgia;letter-spacing:-1px;margin:14px 0 5px}
+p{margin:0 auto 10px;line-height:1.5;color:#eed1ba;max-width:400px}
+button,a{font:inherit;border-radius:99px;color:inherit;border:1px solid #866152;background:#3d2825;padding:9px 13px;cursor:pointer;text-decoration:none}
+button:hover,a:hover{border-color:#fff2d8}
+:focus-visible{outline:3px solid #f5bd63;outline-offset:3px}
+#cup{position:relative;width:min(97%,41svh,370px);margin:12px auto 18px}
+canvas{display:block;width:100%;touch-action:manipulation;cursor:crosshair;border-radius:12px 12px 54px 54px;
+background:linear-gradient(#301f21,#633c2f);border:2px solid #d1996e;box-shadow:0 7px #150e11}
+#cup:before{content:'';background:#f0ba82;height:7px;border-radius:9px;position:absolute;top:-2px;left:-5px;right:-5px;pointer-events:none}
+nav{justify-content:center;flex-wrap:wrap}
+#play{color:#142b23;background:#b8edba;border-color:transparent;font-weight:bold}
+#music[aria-pressed=true]{color:#332018;background:#ffcf8b}
+#notes{font-size:12px;min-height:20px;margin-top:9px;color:#ffc98c}
+footer{font-size:11px;line-height:1.6;color:#cfb3a5;max-width:370px;margin:auto}
+#over{position:absolute;inset:20% 0 auto;background:#211514ed;padding:24px 4px}
+@media(max-width:390px){button,a{font-size:13px;padding:9px 11px}main{padding-top:8px}}
+@media(max-height:580px) and (min-width:580px){main{width:94%;max-width:800px;padding-right:46%;position:relative}#cup{position:absolute;left:56%;top:12px;width:min(39vw,65svh)}}
+</style>
+<main>
+<header><b>Boba <em>Drop!</em></b><button id="lang">VI</button><button id="mute">Mute</button></header>
+<div role="status"><h1 id="title"></h1><p id="hint"></p></div>
+<div id="cup"><canvas id="gameCanvas" tabindex="0" width="380" height="500"></canvas>
+<div id="over" hidden></div></div>
+<nav><button id="again"></button><button id="music" aria-pressed="false"></button><a id="play" href="../"></a></nav>
+<p id="notes"></p><footer id="info"></footer>
+</main>
+<script>
+(()=>{
+'use strict';
+const TIERS = [
+    { name: 'Tapioca Pearl', vi: 'Trân Châu',    r: 15, col: '#4a2e22', rim: '#26150e', pts: 2 },
+    { name: 'Lychee',        vi: 'Vải Thiều',    r: 20, col: '#f7d9df', rim: '#c78c98', pts: 4 },
+    { name: 'Sakura Mochi',  vi: 'Bánh Mochi',   r: 26, col: '#f5a8c0', rim: '#b85b7a', pts: 8 },
+    { name: 'Matcha Macaron',vi: 'Macaron Trà',  r: 32, col: '#76c478', rim: '#38753a', pts: 16 },
+    { name: 'Egg Tart',      vi: 'Bánh Trứng',   r: 39, col: '#f6c44e', rim: '#ad7218', pts: 32 },
+    { name: 'Taro Pudding',  vi: 'Pudding Khoai',r: 46, col: '#b898e8', rim: '#6b4ba1', pts: 64 },
+    { name: 'Mango Rice',    vi: 'Xôi Xoài',     r: 54, col: '#ffae34', rim: '#b5610a', pts: 128 },
+    { name: 'Taiyaki',       vi: 'Bánh Cá',      r: 62, col: '#d88c4a', rim: '#784016', pts: 256 },
+    { name: 'Shaved Ice',    vi: 'Đá Bào',       r: 72, col: '#7fd6f5', rim: '#2d7ea3', pts: 512 },
+    { name: 'Miu Latte Cup', vi: 'Latte Mèo Miu',r: 84, col: '#fff1dc', rim: '#c96f32', pts: 1024 }
+  ];
+
+  const W = 380, H = 500, DANGER_Y = 82;
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  const SFX = {
+    ctx: null, muted: false,
+    ensure() {
+      if (this.muted) return null;
+      if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) this.ctx = new AC(); }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      return this.ctx;
+    },
+    drop() {
+      const c = this.ensure(); if (!c) return;
+      const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(340, t); o.frequency.exponentialRampToValueAtTime(190, t + 0.08);
+      g.gain.setValueAtTime(0.14, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      o.connect(g); g.connect(c.destination); o.start(t); o.stop(t + 0.1);
+    },
+    merge(tier, combo) {
+      const c = this.ensure(); if (!c) return;
+      const t = c.currentTime;
+      const scale = [392, 440, 523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66, 1318.5];
+      const f = scale[Math.min(tier + Math.min(combo, 3), scale.length - 1)];
+      [f, f * 1.5].forEach((freq, i) => {
+        const o = c.createOscillator(), g = c.createGain();
+        o.type = i === 0 ? 'triangle' : 'sine';
+        o.frequency.setValueAtTime(freq, t + i * 0.035);
+        g.gain.setValueAtTime(0.16, t + i * 0.035);
+        g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.035 + 0.24);
+        o.connect(g); g.connect(c.destination);
+        o.start(t + i * 0.035); o.stop(t + i * 0.035 + 0.26);
+      });
+    }
+  };
+
+  function randSpawnTier() { return Math.floor(Math.random() * 4); } // Tiers 0..3
+
+  function drawTreat(c, x, y, tierIdx, scale = 1, angle = 0) {
+    const t = TIERS[tierIdx];
+    const r = t.r * scale;
+    c.save();
+    c.translate(x, y);
+    c.rotate(angle);
+
+    // Body
+    c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fillStyle = t.col; c.fill();
+    c.lineWidth = Math.max(2, r * 0.08);
+    c.strokeStyle = t.rim; c.stroke();
+
+    // Special calico patches on Tier 9 Miu Latte Cup!
+    if (tierIdx === 9) {
+      c.fillStyle = '#e88b3a';
+      c.beginPath(); c.arc(-r * 0.42, -r * 0.36, r * 0.26, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#38302c';
+      c.beginPath(); c.arc(r * 0.44, -r * 0.28, r * 0.22, 0, Math.PI * 2); c.fill();
+    }
+
+    // Glossy specular dot
+    c.fillStyle = 'rgba(255,255,255,0.55)';
+    c.beginPath(); c.ellipse(-r * 0.34, -r * 0.34, r * 0.22, r * 0.13, -0.6, 0, Math.PI * 2); c.fill();
+
+    // Kawaii face
+    const eo = r * 0.28, er = Math.max(1.8, r * 0.09), ey = -r * 0.04;
+    c.fillStyle = tierIdx === 0 ? '#fff2dc' : '#2d1a12';
+    c.beginPath(); c.arc(-eo, ey, er, 0, Math.PI * 2); c.arc(eo, ey, er, 0, Math.PI * 2); c.fill();
+    // Blush
+    c.fillStyle = 'rgba(244, 118, 134, 0.55)';
+    c.beginPath(); c.arc(-eo * 1.15, ey + r * 0.16, r * 0.11, 0, Math.PI * 2);
+    c.arc(eo * 1.15, ey + r * 0.16, r * 0.11, 0, Math.PI * 2); c.fill();
+    // Little smile
+    c.strokeStyle = tierIdx === 0 ? '#fff2dc' : '#2d1a12';
+    c.lineWidth = Math.max(1.4, r * 0.06);
+    c.beginPath(); c.arc(0, ey + r * 0.12, r * 0.14, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke();
+    c.restore();
+  }
+
+  function dropTreat(xPos) {
+    if (gameOver) return;
+    const now = performance.now();
+    if (now < canDropAt) return;
+    const r = TIERS[curTier].r;
+    const clampedX = Math.max(r + 6, Math.min(W - r - 6, xPos));
+    balls.push({
+      id: nextId++,
+      tier: curTier,
+      x: clampedX,
+      y: 44,
+      vx: (Math.random() - 0.5) * 14,
+      vy: 40,
+      ang: 0,
+      va: 0,
+      born: now,
+      scale: 1.0
+    });
+    SFX.drop(); onDrop();
+    curTier = nextTier;
+    nextTier = randSpawnTier();
+    canDropAt = now + 340;
+
+  }
+
+  function stepPhysics(dt) {
+    const sub = 6;
+    const sdt = dt / sub;
+    const gravity = 820;
+
+    for (let s = 0; s < sub; s++) {
+      for (const b of balls) {
+        b.vy += gravity * sdt;
+        b.x += b.vx * sdt;
+        b.y += b.vy * sdt;
+        b.ang += b.va * sdt;
+        const r = TIERS[b.tier].r;
+        if (b.x - r < 4) { b.x = r + 4; b.vx = Math.abs(b.vx) * 0.35; }
+        if (b.x + r > W - 4) { b.x = W - r - 4; b.vx = -Math.abs(b.vx) * 0.35; }
+        if (b.y + r > H - 4) {
+          b.y = H - r - 4;
+          b.vy = -Math.abs(b.vy) * 0.22;
+          b.vx *= 0.90;
+          b.va = b.vx / Math.max(10, r);
+        }
+        b.vx *= 0.996;
+        b.vy *= 0.999;
+      }
+
+      const mergedIds = new Set();
+      const newBalls = [];
+
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        if (mergedIds.has(a.id)) continue;
+        for (let j = i + 1; j < balls.length; j++) {
+          const b = balls[j];
+          if (mergedIds.has(b.id)) continue;
+          const ra = TIERS[a.tier].r, rb = TIERS[b.tier].r;
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const distSq = dx * dx + dy * dy;
+          const minD = ra + rb;
+          if (distSq < minD * minD) {
+            if (a.tier === b.tier && a.tier < TIERS.length - 1) {
+              // MERGE!
+              mergedIds.add(a.id);
+              mergedIds.add(b.id);
+              const nt = a.tier + 1;
+              const mx = (a.x + b.x) * 0.5;
+              const my = (a.y + b.y) * 0.5;
+              newBalls.push({
+                id: nextId++,
+                tier: nt,
+                x: Math.max(TIERS[nt].r + 5, Math.min(W - TIERS[nt].r - 5, mx)),
+                y: Math.min(H - TIERS[nt].r - 5, my),
+                vx: (a.vx + b.vx) * 0.3,
+                vy: -75,
+                ang: 0,
+                va: 0,
+                born: performance.now(),
+                scale: 1.28
+              });
+              const now = performance.now();
+              combo = (now - lastMergeTs < 1500) ? combo + 1 : 1;
+              lastMergeTs = now;
+              maxCombo = Math.max(maxCombo, combo);
+              mergeCount += 1;
+              highestTier = Math.max(highestTier, nt);
+              const earned = TIERS[nt].pts * Math.min(5, combo);
+              score += earned;
+              if (score > best) { best = score;  }
+              hitstopUntil = now + 36;
+              shakeAmp = Math.min(8, 2.5 + combo * 1.1);
+              SFX.merge(nt, combo);
+              popups.push({ x: mx, y: my, text: `+${earned}${combo > 1 ? ` ×${combo}!` : ''}`, col: '#ffe899', life: 1.0 });
+              for (let k = 0; k < 10; k++) {
+                const ang = (Math.PI * 2 * k) / 10 + Math.random() * 0.4;
+                const spd = 60 + Math.random() * 110;
+                particles.push({ x: mx, y: my, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd, col: TIERS[nt].col, life: 1.0 });
+              }
+              onMerge(nt);
+              break;
+            }
+            const dist = Math.sqrt(distSq) || 0.001;
+            const nx = dx / dist, ny = dy / dist;
+            const overlap = minD - dist;
+            const totalR = ra + rb;
+            a.x -= nx * overlap * (rb / totalR);
+            a.y -= ny * overlap * (rb / totalR);
+            b.x += nx * overlap * (ra / totalR);
+            b.y += ny * overlap * (ra / totalR);
+
+            const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+            const vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              const imp = -(1 + 0.18) * vn * 0.5;
+              a.vx -= imp * nx; a.vy -= imp * ny;
+              b.vx += imp * nx; b.vy += imp * ny;
+            }
+          }
+        }
+      }
+      if (mergedIds.size) {
+        balls = balls.filter(b => !mergedIds.has(b.id)).concat(newBalls);
+      }
+    }
+
+    // Check overflow danger line (ignore freshly dropped balls < 1.2s old)
+    const now = performance.now();
+    let overflowing = false;
+    for (const b of balls) {
+      b.scale += (1.0 - b.scale) * Math.min(1, dt * 12);
+      if (now - b.born > 1200 && (b.y - TIERS[b.tier].r) < DANGER_Y) {
+        overflowing = true;
+      }
+    }
+    if (overflowing) {
+      dangerSec += dt;
+      if (dangerSec >= 3.0) triggerGameOver();
+    } else {
+      dangerSec = Math.max(0, dangerSec - dt * 2.5);
+    }
+  }
+
+  // Render loop
+  let lastTs = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.033, (now - lastTs) / 1000);
+    lastTs = now;
+
+    if (!gameOver && now >= hitstopUntil) {
+      stepPhysics(dt);
+    }
+
+    syncMusic(now); ctx.save();
+    ctx.clearRect(0, 0, W, H);
+    if (shakeAmp > 0.2) {
+      ctx.translate((Math.random() - 0.5) * shakeAmp, (Math.random() - 0.5) * shakeAmp);
+      shakeAmp *= 0.85;
+    }
+
+    // Danger overflow line
+    ctx.strokeStyle = dangerSec > 0 ? `rgba(235, 68, 88, ${0.55 + Math.sin(now * 0.018) * 0.4})` : 'rgba(247, 198, 92, 0.35)';
+    ctx.lineWidth = dangerSec > 0 ? 3 : 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath(); ctx.moveTo(8, DANGER_Y); ctx.lineTo(W - 8, DANGER_Y); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Aim guide + hanging treat preview
+    if (!gameOver && now >= canDropAt) {
+      const r = TIERS[curTier].r;
+      const cx = Math.max(r + 6, Math.min(W - r - 6, aimX));
+      ctx.strokeStyle = 'rgba(255, 240, 210, 0.25)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, 74); ctx.lineTo(cx, H - 6); ctx.stroke();
+      drawTreat(ctx, cx, 44, curTier, Math.min(1,34/r), 0);
+    }
+
+    for (const b of balls) drawTreat(ctx, b.x, b.y, b.tier, b.scale, b.ang);
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt * 2.2;
+      if (p.life <= 0) { particles.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life; ctx.fillStyle = p.col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5 * p.life, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      p.y -= 42 * dt; p.life -= dt * 1.4;
+      if (p.life <= 0) { popups.splice(i, 1); continue; }
+      ctx.globalAlpha = p.life; ctx.fillStyle = p.col;
+      ctx.font = '700 18px BeVietnam, sans-serif'; ctx.textAlign = 'center';
+      ctx.strokeStyle='#38201b';ctx.lineWidth=3;ctx.strokeText(p.text,p.x,p.y);ctx.fillText(p.text,p.x,p.y);
+      ctx.globalAlpha = 1;
+    }
+    ctx.restore();
+    requestAnimationFrame(frame);
+  }
+
+
+const $=id=>document.getElementById(id);
+let balls,particles,popups,score,best=0,highestTier,combo,maxCombo,mergeCount,lastMergeTs;
+let aimX,curTier,nextTier,canDropAt,dangerSec,gameOver,hitstopUntil,shakeAmp,nextId;
+let drops,found,vi=new URLSearchParams(location.search).get('lang')==='vi';
+let music,loader,active=false,failed=false,phase=0;
+const tx=(en,vn)=>vi?vn:en;
+const sent=new Set();
+function count(app,ev='start'){
+  if(location.hostname!=='trungledang.github.io'||navigator.doNotTrack==='1'||navigator.globalPrivacyControl||sent.has(app+ev))return;
+  sent.add(app+ev);
+  fetch('https://indie-craft-studio-api.cf-studio-api.workers.dev/e',{
+    method:'POST',credentials:'omit',keepalive:true,headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({app,ev,ref:'direct'})
+  }).catch(()=>{});
+}
+function copy(){
+  document.documentElement.lang=vi?'vi':'en';
+  $('title').textContent=found?tx('Miu! Keep playing.','Miu đây rồi! Chơi tiếp nhé.'):
+    drops?tx('Can you reach Miu?', 'Bạn ghép được Miu chứ?'):tx('Meet Miu in one drop','Một lần thả, gặp ngay Miu');
+  $('hint').textContent=found?tx('Miu is the biggest cup. Keep dropping until you overflow.','Miu là cốc lớn nhất. Bạn vẫn chơi tiếp đến khi tràn cốc.'):
+    drops?tx('Match identical treats or restart for another shot at Miu.','Ghép hai món giống nhau hoặc thử lại để gặp Miu.'):
+    tx('Tap the left side to merge the two blue treats.','Chạm bên trái để ghép hai viên đá xanh.');
+  $('again').textContent=tx('Restart','Thử lại');
+  $('mute').textContent=SFX.muted?tx('Sound on','Bật tiếng'):tx('Mute','Tắt tiếng');
+  $('lang').textContent=vi?'EN':'VI';
+  $('play').textContent=tx('Full game →','Ván đầy đủ →');
+  $('play').href=vi?'../?lang=vi':'../';
+  $('music').textContent=active?tx('♫ Music off','♫ Tắt nhạc'):tx('♫ Music on','♫ Bật nhạc');
+  $('music').setAttribute('aria-pressed',active);
+  $('notes').textContent=failed?tx('Music unavailable. Try again.','Không mở được nhạc. Hãy thử lại.'):
+    active?tx('Old Quarter · More layers as the cup fills','Phố cổ · Cốc càng đầy, nhạc càng dày'):
+    tx('Optional soundtrack · 1.3 MB','Nhạc tuỳ chọn · 1,3 MB');
+  $('over').hidden=!gameOver;
+  $('over').textContent=tx('Cup full! Restart or try the full game.','Tràn cốc rồi! Thử lại hoặc chơi ván đầy đủ.');
+  $('info').textContent=tx('Practice only · No scores submitted. We count page loads, first drops, music starts and full-game clicks without cookies.','Chơi thử, không gửi điểm. Đếm lượt mở trang, lần thả đầu, bật nhạc và chọn ván đầy đủ. Không dùng cookie.');
+  canvas.setAttribute('aria-label',tx('Move with arrow keys, drop with space.','Di chuyển bằng phím mũi tên, thả bằng phím cách.'));
+}
+function reset(){
+  balls=[];particles=[];popups=[];score=combo=mergeCount=highestTier=dangerSec=drops=hitstopUntil=shakeAmp=canDropAt=0;
+  found=gameOver=false;lastMergeTs=-2000;maxCombo=nextId=1;aimX=190;curTier=8;nextTier=3;
+  for(const [tier,x] of [[8,78],[6,211],[5,322]]){
+    balls.push({id:nextId++,tier,x,y:H-4-TIERS[tier].r,vx:0,vy:0,va:0,ang:0,scale:1,born:-2000});
+  }
+  copy();
+}
+function onDrop(){if(++drops===1){count('boba-miu');copy()}}
+function onMerge(tier){if(tier===9&&!found){found=true;copy()}}
+function triggerGameOver(){gameOver=true;copy()}
+function syncMusic(now){
+  if(!music)return;
+  let top=H;
+  for(const b of balls)if(now-b.born>1200)top=Math.min(top,b.y-TIERS[b.tier].r);
+  const n=(!active||document.hidden||SFX.muted||gameOver)?0:top<166?3:top<291?2:1;
+  if(n!==phase){music.level(n);phase=n}
+}
+$('music').onclick=async()=>{
+  failed=false;
+  if(active){active=false;syncMusic(performance.now());copy();return}
+  SFX.muted=false;active=true;copy();
+  try{
+    const context=SFX.ensure();
+    loader??=new Promise((resolve,reject)=>{
+      const tag=document.createElement('script');tag.src='night.js';
+      tag.onload=resolve;tag.onerror=reject;document.head.append(tag);
+    });
+    await loader;
+    if(!active)return;
+    music??=new NightMarket(context);
+    syncMusic(performance.now());
+    await music.start();
+    if(active&&!SFX.muted&&!gameOver)count('boba-miu-music');
+  }catch{failed=true;active=false;if(!window.NightMarket)loader=null;copy()}
+};
+$('mute').onclick=()=>{SFX.muted=!SFX.muted;if(!SFX.muted)SFX.ensure();syncMusic(performance.now());copy()};
+$('lang').onclick=()=>{vi=!vi;copy()};
+$('again').onclick=reset;
+$('play').addEventListener('click',()=>count('boba-miu-full'));
+document.addEventListener('visibilitychange',()=>syncMusic(performance.now()));
+function aim(e){const box=canvas.getBoundingClientRect();aimX=(e.clientX-box.left)*W/box.width}
+canvas.onpointermove=aim;
+canvas.onpointerdown=e=>{if(e.button===0){aim(e);dropTreat(aimX)}};
+canvas.onkeydown=e=>{
+  if(e.key==='ArrowLeft')aimX=Math.max(0,aimX-28);
+  else if(e.key==='ArrowRight')aimX=Math.min(W,aimX+28);
+  else if(e.code==='Space'||e.key==='Enter')dropTreat(aimX);
+  else return;
+  e.preventDefault();
+};
+reset();requestAnimationFrame(frame);
+count('boba-miu','view');
+})();
+</script></html>
