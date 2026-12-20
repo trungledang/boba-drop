@@ -347,10 +347,21 @@ const tx=(en,vn)=>vi?vn:en;
 const sent=new Set();
 const entry=new URLSearchParams(location.search).get('from');
 const source=entry==='cart'||entry==='card'?entry:'direct';
-function count(app,ev='start'){
+function count(app,ev='start',handoff=false){
   if(location.hostname!=='trungledang.github.io'||navigator.doNotTrack==='1'||navigator.globalPrivacyControl||sent.has(app+ev))return;
   sent.add(app+ev);
-  enqueue({app:source==='direct'?app:app+'-'+source,ev,ref:source});
+  const payload={app:source==='direct'?app:app+'-'+source,ev,ref:source};
+  if(handoff && timer){
+    // Continue the spaced queue after a fast same-tab switch. No player identifiers.
+    try{
+      sessionStorage.setItem('boba:miu:pending',JSON.stringify({
+        source,time:Date.now(),apps:[...pending,payload].map(item=>item.app)
+      }));
+      clearTimeout(timer);timer=null;pending.length=0;
+      return;
+    }catch{} // Storage unavailable: keep the original best-effort click.
+  }
+  enqueue(payload);
 }
   // The legacy counter uses one daily KV key. Space writes from this tab.
   const pending=[];
@@ -385,7 +396,7 @@ function copy(){
   $('mute').textContent=SFX.muted?tx('Sound on','Bật tiếng'):tx('Mute','Tắt tiếng');
   $('lang').textContent=vi?'EN':'VI';
   $('play').textContent=tx('Full game →','Ván đầy đủ →');
-  $('play').href=vi?'../?lang=vi':'../';
+  $('play').href='../?'+(vi?'lang=vi&':'')+'from=miu'+(source==='direct'?'':'-'+source);
   $('music').textContent=active?tx('♫ Music off','♫ Tắt nhạc'):tx('♫ Music on','♫ Bật nhạc');
   $('music').setAttribute('aria-pressed',active);
   $('notes').textContent=failed?tx('Music unavailable. Try again.','Không mở được nhạc. Hãy thử lại.'):
@@ -393,7 +404,7 @@ function copy(){
     tx('Optional soundtrack · 1.3 MB','Nhạc tuỳ chọn · 1,3 MB');
   $('over').hidden=!gameOver;
   $('over').textContent=tx('Cup full! Restart or try the full game.','Tràn cốc rồi! Thử lại hoặc chơi ván đầy đủ.');
-  $('info').textContent=tx('Practice only · No scores submitted. We count entries, drops (first and fifth), Miu merges, music starts and full-game clicks without cookies.','Chơi thử, không gửi điểm. Đếm lượt vào theo liên kết, lần thả 1 và 5, ghép Miu, bật nhạc và chọn ván đầy đủ. Không dùng cookie.');
+  $('info').textContent=tx('Practice only · No scores submitted. We count visits by link, drops 1 and 5, Miu merges and music starts. We also count clicks to the full game and the first drop there. No cookies.','Chơi thử, không gửi điểm. Đếm lượt vào theo liên kết, lần thả 1 và 5, ghép Miu, bật nhạc, chọn ván đầy đủ và lần thả đầu trong ván đó. Không dùng cookie.');
   canvas.setAttribute('aria-label',tx('Move with arrow keys, drop with space.','Di chuyển bằng phím mũi tên, thả bằng phím cách.'));
 }
 function reset(){
@@ -438,7 +449,8 @@ $('music').onclick=async()=>{
 $('mute').onclick=()=>{SFX.muted=!SFX.muted;if(!SFX.muted)SFX.ensure();syncMusic(performance.now());copy()};
 $('lang').onclick=()=>{vi=!vi;copy()};
 $('again').onclick=reset;
-$('play').addEventListener('click',()=>count('boba-miu-full'));
+$('play').addEventListener('click',e=>count('boba-miu-full','start',
+  !e.defaultPrevented&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey));
 document.addEventListener('visibilitychange',()=>syncMusic(performance.now()));
 function aim(e){const box=canvas.getBoundingClientRect();aimX=(e.clientX-box.left)*W/box.width}
 canvas.onpointermove=aim;

@@ -83,7 +83,7 @@ html, body {
 }
 .cup-stage {
   position: relative;
-  height: min(100%, 540px);
+  height: min(100%, 540px, calc((100vw - 24px) * 500 / 380));
   aspect-ratio: 380 / 500;
   max-width: 100%;
   display: flex; align-items: center; justify-content: center;
@@ -154,6 +154,7 @@ html, body {
   border: 1px solid var(--border); background: rgba(255,255,255,0.07);
   color: var(--cream); font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; margin-bottom: 8px;
 }
+#playerName { min-width: 0; }
 .lb-box {
   background: rgba(255,245,228,0.06);
   border: 1px solid var(--border);
@@ -163,6 +164,9 @@ html, body {
 @media (max-width: 640px) {
   .side-panel { display: none; }
   .brand-title { font-size: 17px; }
+  .hud-group { gap: 4px; }
+  .pill-btn { min-height: 34px; padding: 5px 7px; }
+  .modal { padding: 16px; }
 }
 </style>
 </head>
@@ -185,7 +189,7 @@ html, body {
 
   <main class="arena">
     <div class="cup-stage">
-      <canvas id="gameCanvas" width="380" height="500"></canvas>
+      <canvas aria-describedby="hintLine" id="gameCanvas" width="380" height="500"></canvas>
     </div>
     <aside class="side-panel">
       <div class="info-card">
@@ -209,12 +213,12 @@ html, body {
 <!-- Game Over / Leaderboard Modal -->
 <div class="overlay" id="overModal">
   <div class="modal">
-    <div style="font-size:11px;font-weight:700;color:#f7c65c;letter-spacing:0.08em;">CUP OVERFLOWED · SHIFT COMPLETE</div>
+    <div id="overLabel" style="font-size:11px;font-weight:700;color:#f7c65c;letter-spacing:0.08em;">CUP OVERFLOWED · SHIFT COMPLETE</div>
     <h2 id="overTitle">Sweet Merge Run!</h2>
     <div class="big-score" id="finalScore">0</div>
     <div style="font-size:12.5px;color:#d6c4b2;margin-bottom:12px;" id="finalSub">Highest Tier: Egg Tart · Max Combo ×2</div>
     <div class="lb-box">
-      <div style="font-size:12px;font-weight:700;color:#f7c65c;margin-bottom:6px;">🏆 Global Top 10 Leaderboard (Live)</div>
+      <div id="lbTitle" style="font-size:12px;font-weight:700;color:#f7c65c;margin-bottom:6px;">🏆 Global Top 10 Leaderboard (Live)</div>
       <div style="display:flex;gap:6px;margin-bottom:8px;">
         <input id="playerName" maxlength="18" placeholder="Your Café Name (e.g. Miu)" style="flex:1;padding:7px 10px;border-radius:8px;border:1px solid rgba(255,224,170,0.25);background:#180f0d;color:#fff;font-family:inherit;font-size:12.5px;">
         <button id="btnSubmitLb" style="padding:7px 12px;border-radius:8px;border:1px solid #ffe08a;background:#e35d70;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Submit</button>
@@ -230,11 +234,11 @@ html, body {
 <!-- Global-First Support Modal (Polar Primary + Collapsible VietQR) -->
 <div class="overlay" id="supportModal">
   <div class="modal">
-    <h2>☕ Support Boba Drop!</h2>
-    <p style="font-size:13px;color:#cab7a6;margin-bottom:14px;">Keep our cozy browser games 100% ad-free &amp; grab our 4× Blender VN Craft 3D .GLB Pack (CC0 Commercial).</p>
+    <h2 id="supportTitle">☕ Support Boba Drop!</h2>
+    <p id="supportCopy" style="font-size:13px;color:#cab7a6;margin-bottom:14px;">Keep our cozy browser games 100% ad-free &amp; grab our 4× Blender VN Craft 3D .GLB Pack (CC0 Commercial).</p>
     <button class="cta-btn" id="btnPolarGo">Pay via Polar.sh (Card / Apple Pay · PWYW)</button>
     <details id="bobaQrDetails" style="margin:8px 0 12px;text-align:center;">
-      <summary style="cursor:pointer;font-size:12px;color:#f7c65c;font-weight:600;">🇻🇳 In Vietnam? Pay via VietQR Bank Transfer</summary>
+      <summary id="qrLabel" style="cursor:pointer;font-size:12px;color:#f7c65c;font-weight:600;">🇻🇳 In Vietnam? Pay via VietQR Bank Transfer</summary>
       <div id="bobaQrWrap" style="margin-top:8px;"></div>
     </details>
     <button class="cta-sec" id="btnCloseSupport">Close</button>
@@ -300,7 +304,12 @@ html, body {
   let particles = [];
   let popups = [];
   let score = 0;
-  let best = Number(localStorage.getItem('boba_best') || 0);
+  let best = 0;
+  // Private browsing may block both reading and writing. Keep the current game playable.
+  try { best = Number(localStorage.getItem('boba_best')) || 0; } catch {}
+  function saveBest() {
+    try { localStorage.setItem('boba_best', String(best)); } catch {}
+  }
   let highestTier = 0;
   let mergeCount = 0;
   let combo = 0, maxCombo = 1, lastMergeTs = 0;
@@ -313,7 +322,40 @@ html, body {
   let hitstopUntil = 0;
   let shakeAmp = 0;
   let nextId = 1;
-  let lbSubmitted = false;
+  let lbSubmitted = false, round = 0;
+  const tx = (en, vi) => lang === 'vi' ? vi : en;
+  const el = id => document.getElementById(id);
+  function label(id, en, vi) { el(id).textContent = tx(en, vi); }
+  function refreshLanguage() {
+    document.documentElement.lang = lang;
+    document.title = tx('Boba Drop! · Cozy Café Physics Merge', 'Boba Drop! · Ghép món gặp Miu');
+    label('btnLang', 'VI', 'EN');
+    label('btnShakeCup', '🥤 Shake (' + shakesLeft + ')', '🥤 Lắc (' + shakesLeft + ')');
+    label('btnSupport', '☕ Support', '☕ Ủng hộ');
+    label('lblNext', 'Next treat', 'Món kế tiếp');
+    label('lblLadder', '10 merge tiers', '10 cấp ghép món');
+    label('hintLine', 'Tap to drop. Match pairs to reach Miu. Stay above the line for 3s and the cup overflows.',
+      'Chạm để thả. Ghép hai món giống nhau để gặp Miu. Vượt vạch 3 giây là tràn cốc.');
+    label('overLabel', 'CUP OVERFLOWED · SHIFT COMPLETE', 'TRÀN CỐC · HẾT CA');
+    label('overTitle', 'Sweet Merge Run!', 'Điểm pha chế của bạn');
+    label('lbTitle', '🏆 Global Top 10', '🏆 Top 10 thế giới');
+    el('playerName').placeholder = tx('Café name (e.g. Miu)', 'Tên quán (ví dụ Miu)');
+    el('playerName').setAttribute('aria-label', el('playerName').placeholder);
+    label('btnSubmitLb', 'Submit', 'Gửi điểm');
+    label('btnExportCard', '🧋 Save score card (PNG)', '🧋 Tải thẻ điểm (PNG)');
+    label('btnPlayAgain', '🔁 Play again', '🔁 Chơi lại');
+    label('supportTitle', '☕ Support Boba Drop!', '☕ Ủng hộ Boba Drop!');
+    label('supportCopy', 'Keep our games ad-free and get 4 VN Craft 3D models for Blender (.GLB, CC0).',
+      'Giúp game tiếp tục miễn phí, không quảng cáo và nhận 4 mẫu 3D VN Craft cho Blender (.GLB, CC0).');
+    label('btnPolarGo', 'Polar · Card / Apple Pay', 'Polar · Thẻ / Apple Pay');
+    label('qrLabel', '🇻🇳 Vietnam · Pay via VietQR', '🇻🇳 Chuyển khoản qua VietQR');
+    label('btnCloseSupport', 'Close', 'Đóng');
+    el('btnRestart').setAttribute('aria-label', tx('Restart', 'Chơi lại'));
+    el('btnMute').setAttribute('aria-label', SFX.muted ? tx('Sound on','Bật tiếng') : tx('Mute','Tắt tiếng'));
+    updateHud();
+    renderLadder();
+    renderNextPreview();
+  }
 
   const LB_API = 'https://indie-craft-studio-api.cf-studio-api.workers.dev/leaderboard';
 
@@ -393,6 +435,7 @@ html, body {
       scale: 1.0
     });
     SFX.drop();
+    window.dispatchEvent(new Event("boba-drop"));
     curTier = nextTier;
     nextTier = randSpawnTier();
     canDropAt = now + 340;
@@ -464,7 +507,7 @@ html, body {
               highestTier = Math.max(highestTier, nt);
               const earned = TIERS[nt].pts * Math.min(5, combo);
               score += earned;
-              if (score > best) { best = score; localStorage.setItem('boba_best', String(best)); }
+              if (score > best) { best = score; saveBest(); }
               hitstopUntil = now + 36;
               shakeAmp = Math.min(8, 2.5 + combo * 1.1);
               SFX.merge(nt, combo);
@@ -520,7 +563,7 @@ html, body {
 
   function updateHud() {
     document.getElementById('hudScore').textContent = String(score);
-    document.getElementById('hudBest').textContent = `Best: ${best}`;
+    document.getElementById('hudBest').textContent = tx('Best: ', 'Kỷ lục: ') + best;
     document.getElementById('comboTag').textContent = combo > 1 ? `🔥 COMBO ×${combo}` : '';
   }
 
@@ -528,43 +571,52 @@ html, body {
     if (gameOver) return;
     gameOver = true;
     document.getElementById('finalScore').textContent = String(score);
+    el('lbList').textContent = tx('Loading…', 'Đang tải…');
     const tName = lang === 'vi' ? TIERS[highestTier].vi : TIERS[highestTier].name;
-    document.getElementById('finalSub').textContent = `Highest Tier: ${tName} · Merges: ${mergeCount} · Max Combo ×${maxCombo}`;
+    document.getElementById('finalSub').textContent = tx(
+      `Highest treat: ${tName} · Merges: ${mergeCount} · Best combo ×${maxCombo}`,
+      `${tName} · ${mergeCount} lần ghép · Combo ×${maxCombo}`);
     document.getElementById('cardMsg').textContent = '';
     document.getElementById('overModal').classList.add('open');
     loadLeaderboard();
   }
 
-  async function loadLeaderboard() {
+  async function loadLeaderboard(id = round) {
     const box = document.getElementById('lbList');
     try {
       const r = await fetch(`${LB_API}?game=boba-drop`);
       const d = await r.json();
-      const items = (d && d.items) || [];
-      if (!items.length) { box.textContent = 'Be the first barista on the board!'; return; }
-      box.innerHTML = items.slice(0, 6).map((it, i) =>
-        `<div style="display:flex;justify-content:space-between;"><span>#${i + 1} ${String(it.name).replace(/</g,'&lt;')}</span><strong>${it.cash} pts (×${it.maxCombo || 1})</strong></div>`
+      if (id !== round) return;
+      if (!r.ok || !d.ok || !Array.isArray(d.items)) throw Error('Leaderboard unavailable');
+      const items = d.items;
+      if (!items.length) { box.textContent = tx('Be first on the board!', 'Hãy là người đầu tiên ghi điểm!'); return; }
+      box.innerHTML = items.slice(0, 10).map((it, i) =>
+        `<div style="display:flex;justify-content:space-between;"><span>#${i + 1} ${String(it.name).replace(/</g,'&lt;')}</span><strong>${Number(it.cash)} ${tx('pts','điểm')} (×${Number(it.maxCombo) || 1})</strong></div>`
       ).join('');
     } catch {
-      box.textContent = 'Offline mode (leaderboard available online).';
+      if (id === round) box.textContent = tx('Leaderboard unavailable.', 'Chưa tải được bảng điểm.');
     }
   }
 
   async function submitLeaderboard() {
     if (lbSubmitted) return;
+    const id = round;
     const btn = document.getElementById('btnSubmitLb');
     const name = (document.getElementById('playerName').value || 'Boba Chef').trim().slice(0, 18);
     btn.disabled = true; btn.textContent = '...';
     try {
-      await fetch(LB_API, {
+      const response = await fetch(LB_API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ game: 'boba-drop', name, cash: score, served: mergeCount, maxCombo })
       });
-      lbSubmitted = true; btn.textContent = '✓ Saved';
+      if (!response.ok || !(await response.json()).ok) throw Error('Submission failed');
+      if (id !== round) return;
+      lbSubmitted = true; btn.textContent = tx('✓ Sent', '✓ Đã gửi');
       loadLeaderboard();
     } catch {
-      btn.disabled = false; btn.textContent = 'Retry';
+      if (id !== round) return;
+      btn.disabled = false; btn.textContent = tx('Retry', 'Thử lại');
     }
   }
 
@@ -583,28 +635,29 @@ html, body {
 
     g.textAlign = 'center';
     g.fillStyle = '#d6485c'; g.font = '700 28px BeVietnam, sans-serif';
-    g.fillText('BOBA DROP! · COZY CAFÉ PHYSICS MERGE', CW / 2, 168);
+    g.fillText(tx('BOBA DROP! · COZY CAFÉ PHYSICS MERGE', 'BOBA DROP! · GHÉP MÓN GẶP MIU'), CW / 2, 168);
     g.fillStyle = '#241610'; g.font = '700 118px Lora, Georgia, serif';
     g.fillText(String(score), CW / 2, 318);
     g.fillStyle = '#755644'; g.font = '600 26px BeVietnam, sans-serif';
-    g.fillText('FINAL MERGE SCORE', CW / 2, 366);
+    g.fillText(tx('FINAL MERGE SCORE', 'ĐIỂM PHA CHẾ'), CW / 2, 366);
 
     // Draw highest unlocked treat huge in center!
     drawTreat(g, CW / 2, 650, highestTier, 170 / TIERS[highestTier].r, 0);
 
     g.fillStyle = '#241610'; g.font = '700 44px Lora, Georgia, serif';
-    g.fillText(`Highest Treat: ${TIERS[highestTier].name}`, CW / 2, 910);
+    g.fillText(tx(`Highest Treat: ${TIERS[highestTier].name}`, `Món cao nhất: ${TIERS[highestTier].vi}`), CW / 2, 910);
     g.fillStyle = '#5a3e30'; g.font = '600 28px BeVietnam, sans-serif';
-    g.fillText(`Merges: ${mergeCount}   ·   Max Combo: ×${maxCombo}   ·   Best: ${best}`, CW / 2, 976);
+    g.fillText(tx(`Merges: ${mergeCount}   ·   Max Combo: ×${maxCombo}   ·   Best: ${best}`,
+      `${mergeCount} lần ghép   ·   Chuỗi dài nhất ×${maxCombo}   ·   Kỷ lục: ${best}`), CW / 2, 976, CW - 260);
 
     g.fillStyle = '#8e6e58'; g.font = '600 24px monospace';
-    g.fillText('PLAY FREE · trungledang.github.io/boba-drop', CW / 2, CH - 142);
+    g.fillText(tx('PLAY FREE · trungledang.github.io/boba-drop/', 'CHƠI NGAY · trungledang.github.io/boba-drop/?lang=vi'), CW / 2, CH - 142);
 
     const a = document.createElement('a');
     a.href = c.toDataURL('image/png');
     a.download = `BobaDrop-Score-${score}.png`;
     a.click();
-    document.getElementById('cardMsg').textContent = 'Downloaded 1080×1350 Café Score Card PNG!';
+    document.getElementById('cardMsg').textContent = tx('Saving your score card…', 'Đang tải thẻ điểm…');
   }
 
   function resetGame() {
@@ -613,9 +666,10 @@ html, body {
     shakesLeft = 1; dangerSec = 0; gameOver = false; lbSubmitted = false;
     curTier = 0; nextTier = 1;
     document.getElementById('btnShakeCup').disabled = false;
-    document.getElementById('btnShakeCup').textContent = '🥤 Shake (1)';
+    round++;
+    label('btnShakeCup', '🥤 Shake (1)', '🥤 Lắc (1)');
     document.getElementById('btnSubmitLb').disabled = false;
-    document.getElementById('btnSubmitLb').textContent = 'Submit';
+    label('btnSubmitLb', 'Submit', 'Gửi điểm');
     document.getElementById('overModal').classList.remove('open');
     updateHud();
     renderNextPreview();
@@ -689,7 +743,7 @@ html, body {
   canvas.addEventListener('pointerdown', (e) => { aimX = canvasXFromEvent(e); dropTreat(aimX); });
 
   document.addEventListener('keydown', (e) => {
-    if (gameOver) return;
+    if (gameOver || sm.classList.contains('open') || e.target.closest('button, a, input, summary')) return;
     if (e.key === 'ArrowLeft' || e.key === 'a') aimX = Math.max(24, aimX - 24);
     else if (e.key === 'ArrowRight' || e.key === 'd') aimX = Math.min(W - 24, aimX + 24);
     else if (e.code === 'Space' || e.code === 'Enter') { e.preventDefault(); dropTreat(aimX); }
@@ -701,19 +755,18 @@ html, body {
     shakeAmp = 10;
     for (const b of balls) { b.vy -= 210 + Math.random() * 90; b.vx += (Math.random() - 0.5) * 240; }
     document.getElementById('btnShakeCup').disabled = true;
-    document.getElementById('btnShakeCup').textContent = '🥤 Shake (0)';
+    label('btnShakeCup', '🥤 Shake (0)', '🥤 Lắc (0)');
   });
   document.getElementById('btnRestart').addEventListener('click', resetGame);
   document.getElementById('btnPlayAgain').addEventListener('click', resetGame);
   document.getElementById('btnMute').addEventListener('click', () => {
     SFX.muted = !SFX.muted;
+    el('btnMute').setAttribute('aria-label', SFX.muted ? tx('Sound on','Bật tiếng') : tx('Mute','Tắt tiếng'));
     document.getElementById('btnMute').textContent = SFX.muted ? '🔇' : '🔊';
   });
   document.getElementById('btnLang').addEventListener('click', () => {
     lang = lang === 'en' ? 'vi' : 'en';
-    document.getElementById('btnLang').textContent = lang.toUpperCase();
-    renderNextPreview();
-    renderLadder();
+    refreshLanguage();
   });
   document.getElementById('btnSubmitLb').addEventListener('click', submitLeaderboard);
   document.getElementById('btnExportCard').addEventListener('click', exportScoreCard);
@@ -721,14 +774,18 @@ html, body {
   // Support / VietQR modal
   const sm = document.getElementById('supportModal');
   document.getElementById('btnSupport').addEventListener('click', () => {
+    el('bobaQrDetails').open = false;
+    sm.classList.add('open');
+  });
+  el('bobaQrDetails').addEventListener('toggle', () => {
+    if (!el('bobaQrDetails').open) return;
     const cfg = window.STUDIO_CHECKOUT || {};
     const wrap = document.getElementById('bobaQrWrap');
     wrap.innerHTML = '';
     if (window.STUDIO_BUILD_VIETQR_URL) {
       const u = window.STUDIO_BUILD_VIETQR_URL(cfg);
-      if (u) wrap.innerHTML = `<img src="${u}" alt="VietQR" style="width:210px;border-radius:10px;background:#fff;padding:6px;display:block;margin:0 auto 6px;"><div style="font-size:11px;color:#f7c65c;">Scan VietQR (39.000đ · ${cfg.vndMemo || 'BOBADROP'})</div>`;
+      if (u) wrap.innerHTML = `<img src="${u}" alt="VietQR" style="width:210px;border-radius:10px;background:#fff;padding:6px;display:block;margin:0 auto 6px;"><div style="font-size:11px;color:#f7c65c;">${tx('Scan','Quét')} VietQR (39.000đ · ${cfg.vndMemo || 'BOBADROP'})</div>`;
     }
-    sm.classList.add('open');
   });
   document.getElementById('btnCloseSupport').addEventListener('click', () => sm.classList.remove('open'));
   sm.addEventListener('click', (e) => { if (e.target === sm) sm.classList.remove('open'); });
@@ -746,9 +803,7 @@ html, body {
     forceOver: () => triggerGameOver()
   };
 
-  renderLadder();
-  renderNextPreview();
-  updateHud();
+  refreshLanguage();
   requestAnimationFrame(frame);
 })();
 </script>
